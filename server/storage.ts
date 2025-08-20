@@ -7,12 +7,18 @@ import {
   type InsertCheckin,
   type MemberWithPlan,
   type CheckinWithMember,
+  type Employee,
+  type InsertEmployee,
+  type EmployeeSession,
   members,
   membershipPlans,
-  checkins
+  checkins,
+  employees,
+  employeeSessions
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, and, isNull, gte, lte, or, ilike, desc, sql } from "drizzle-orm";
+import bcrypt from "bcryptjs";
 
 export interface IStorage {
   // Member operations
@@ -46,6 +52,28 @@ export interface IStorage {
     activeToday: number;
     monthlyRevenue: number;
     expiringSoon: number;
+  }>;
+
+  // Authentication methods
+  authenticateEmployee(username: string, password: string): Promise<Employee | null>;
+  createEmployeeSession(employeeId: string): Promise<EmployeeSession>;
+  validateEmployeeSession(token: string): Promise<Employee | null>;
+  revokeEmployeeSession(token: string): Promise<boolean>;
+  createEmployee(insertEmployee: InsertEmployee): Promise<Employee>;
+  getEmployees(): Promise<Employee[]>;
+
+  // Reports
+  getMembershipReport(startDate?: Date, endDate?: Date): Promise<{
+    totalMembers: number;
+    newMembersThisPeriod: number;
+    membersByPlan: { planName: string; count: number; revenue: number }[];
+    revenueByMonth: { month: string; revenue: number }[];
+  }>;
+  getAttendanceReport(startDate?: Date, endDate?: Date): Promise<{
+    totalVisits: number;
+    averageVisitsPerDay: number;
+    peakHours: { hour: number; visits: number }[];
+    topMembers: { member: Member; visits: number }[];
   }>;
 }
 
@@ -131,6 +159,36 @@ export class DatabaseStorage implements IStorage {
       ];
 
       await db.insert(members).values(sampleMembers);
+    }
+
+    // Create default admin user if none exists
+    const existingEmployees = await db.select().from(employees).limit(1);
+    if (existingEmployees.length === 0) {
+      const adminPasswordHash = await bcrypt.hash("admin123", 10);
+      const receptionPasswordHash = await bcrypt.hash("reception123", 10);
+
+      const sampleEmployees = [
+        {
+          username: "admin",
+          email: "admin@fitgym.com",
+          passwordHash: adminPasswordHash,
+          firstName: "System",
+          lastName: "Administrator",
+          role: "admin",
+          isActive: true,
+        },
+        {
+          username: "reception",
+          email: "reception@fitgym.com", 
+          passwordHash: receptionPasswordHash,
+          firstName: "Front",
+          lastName: "Desk",
+          role: "reception",
+          isActive: true,
+        }
+      ];
+
+      await db.insert(employees).values(sampleEmployees);
     }
   }
 
@@ -468,6 +526,247 @@ export class DatabaseStorage implements IStorage {
       activeToday,
       monthlyRevenue,
       expiringSoon,
+    };
+  }
+
+  // Authentication methods
+  async authenticateEmployee(username: string, password: string): Promise<Employee | null> {
+    const [employee] = await db
+      .select()
+      .from(employees)
+      .where(
+        and(
+          eq(employees.username, username),
+          eq(employees.isActive, true)
+        )
+      );
+
+    if (!employee) return null;
+
+    const isValidPassword = await bcrypt.compare(password, employee.passwordHash);
+    if (!isValidPassword) return null;
+
+    return employee;
+  }
+
+  async createEmployeeSession(employeeId: string): Promise<EmployeeSession> {
+    // Generate a random session token
+    const token = Math.random().toString(36).substring(2) + Date.now().toString(36);
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours
+
+    const [session] = await db
+      .insert(employeeSessions)
+      .values({
+        employeeId,
+        token,
+        expiresAt,
+      })
+      .returning();
+
+    return session;
+  }
+
+  async validateEmployeeSession(token: string): Promise<Employee | null> {
+    const [session] = await db
+      .select({
+        session: employeeSessions,
+        employee: employees,
+      })
+      .from(employeeSessions)
+      .innerJoin(employees, eq(employeeSessions.employeeId, employees.id))
+      .where(
+        and(
+          eq(employeeSessions.token, token),
+          gte(employeeSessions.expiresAt, new Date()),
+          eq(employees.isActive, true)
+        )
+      );
+
+    if (!session) return null;
+
+    return session.employee;
+  }
+
+  async revokeEmployeeSession(token: string): Promise<boolean> {
+    const result = await db
+      .delete(employeeSessions)
+      .where(eq(employeeSessions.token, token));
+
+    return result.rowCount > 0;
+  }
+
+  async createEmployee(insertEmployee: InsertEmployee): Promise<Employee> {
+    const passwordHash = await bcrypt.hash(insertEmployee.password, 10);
+    
+    const [employee] = await db
+      .insert(employees)
+      .values({
+        ...insertEmployee,
+        passwordHash,
+      })
+      .returning();
+
+    return employee;
+  }
+
+  async getEmployees(): Promise<Employee[]> {
+    return await db.select().from(employees).where(eq(employees.isActive, true));
+  }
+
+  // Reports
+  async getMembershipReport(startDate?: Date, endDate?: Date): Promise<{
+    totalMembers: number;
+    newMembersThisPeriod: number;
+    membersByPlan: { planName: string; count: number; revenue: number }[];
+    revenueByMonth: { month: string; revenue: number }[];
+  }> {
+    const now = new Date();
+    const defaultStartDate = startDate || new Date(now.getFullYear(), now.getMonth() - 6, 1);
+    const defaultEndDate = endDate || new Date();
+
+    // Total members
+    const [totalMembersResult] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(members);
+    const totalMembers = totalMembersResult.count;
+
+    // New members in period
+    const [newMembersResult] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(members)
+      .where(
+        and(
+          gte(members.joinDate, defaultStartDate),
+          lte(members.joinDate, defaultEndDate)
+        )
+      );
+    const newMembersThisPeriod = newMembersResult.count;
+
+    // Members by plan
+    const membersByPlanResult = await db
+      .select({
+        planName: membershipPlans.name,
+        count: sql<number>`count(*)::int`,
+        revenue: sql<number>`sum(${membershipPlans.price}::decimal)::decimal`,
+      })
+      .from(members)
+      .innerJoin(membershipPlans, eq(members.membershipPlanId, membershipPlans.id))
+      .where(eq(members.status, "active"))
+      .groupBy(membershipPlans.id, membershipPlans.name);
+
+    const membersByPlan = membersByPlanResult.map(row => ({
+      planName: row.planName,
+      count: row.count,
+      revenue: parseFloat(row.revenue.toString()),
+    }));
+
+    // Revenue by month (last 6 months)
+    const revenueByMonthResult = await db
+      .select({
+        month: sql<string>`to_char(${members.joinDate}, 'YYYY-MM')`,
+        revenue: sql<number>`sum(${membershipPlans.price}::decimal)::decimal`,
+      })
+      .from(members)
+      .innerJoin(membershipPlans, eq(members.membershipPlanId, membershipPlans.id))
+      .where(
+        and(
+          gte(members.joinDate, defaultStartDate),
+          lte(members.joinDate, defaultEndDate),
+          eq(members.status, "active")
+        )
+      )
+      .groupBy(sql`to_char(${members.joinDate}, 'YYYY-MM')`)
+      .orderBy(sql`to_char(${members.joinDate}, 'YYYY-MM')`);
+
+    const revenueByMonth = revenueByMonthResult.map(row => ({
+      month: row.month,
+      revenue: parseFloat(row.revenue.toString()),
+    }));
+
+    return {
+      totalMembers,
+      newMembersThisPeriod,
+      membersByPlan,
+      revenueByMonth,
+    };
+  }
+
+  async getAttendanceReport(startDate?: Date, endDate?: Date): Promise<{
+    totalVisits: number;
+    averageVisitsPerDay: number;
+    peakHours: { hour: number; visits: number }[];
+    topMembers: { member: Member; visits: number }[];
+  }> {
+    const now = new Date();
+    const defaultStartDate = startDate || new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const defaultEndDate = endDate || new Date();
+
+    // Total visits
+    const [totalVisitsResult] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(checkins)
+      .where(
+        and(
+          gte(checkins.checkInTime, defaultStartDate),
+          lte(checkins.checkInTime, defaultEndDate)
+        )
+      );
+    const totalVisits = totalVisitsResult.count;
+
+    // Average visits per day
+    const daysDiff = Math.ceil((defaultEndDate.getTime() - defaultStartDate.getTime()) / (1000 * 60 * 60 * 24));
+    const averageVisitsPerDay = totalVisits / daysDiff;
+
+    // Peak hours
+    const peakHoursResult = await db
+      .select({
+        hour: sql<number>`extract(hour from ${checkins.checkInTime})::int`,
+        visits: sql<number>`count(*)::int`,
+      })
+      .from(checkins)
+      .where(
+        and(
+          gte(checkins.checkInTime, defaultStartDate),
+          lte(checkins.checkInTime, defaultEndDate)
+        )
+      )
+      .groupBy(sql`extract(hour from ${checkins.checkInTime})`)
+      .orderBy(sql`count(*) desc`)
+      .limit(10);
+
+    const peakHours = peakHoursResult.map(row => ({
+      hour: row.hour,
+      visits: row.visits,
+    }));
+
+    // Top members by visits
+    const topMembersResult = await db
+      .select({
+        member: members,
+        visits: sql<number>`count(*)::int`,
+      })
+      .from(checkins)
+      .innerJoin(members, eq(checkins.memberId, members.id))
+      .where(
+        and(
+          gte(checkins.checkInTime, defaultStartDate),
+          lte(checkins.checkInTime, defaultEndDate)
+        )
+      )
+      .groupBy(members.id)
+      .orderBy(sql`count(*) desc`)
+      .limit(10);
+
+    const topMembers = topMembersResult.map(row => ({
+      member: row.member,
+      visits: row.visits,
+    }));
+
+    return {
+      totalVisits,
+      averageVisitsPerDay: Math.round(averageVisitsPerDay * 100) / 100,
+      peakHours,
+      topMembers,
     };
   }
 }

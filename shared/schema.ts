@@ -87,3 +87,52 @@ export type MemberWithPlan = Member & {
 export type CheckinWithMember = Checkin & {
   member: Member;
 };
+
+// Employee authentication and roles
+export const employees = pgTable("employees", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  username: varchar("username", { length: 50 }).unique().notNull(),
+  email: varchar("email", { length: 100 }).unique().notNull(),
+  passwordHash: varchar("password_hash", { length: 255 }).notNull(),
+  firstName: varchar("first_name", { length: 50 }).notNull(),
+  lastName: varchar("last_name", { length: 50 }).notNull(),
+  role: varchar("role", { length: 20 }).notNull().default("reception"), // 'admin', 'reception'
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").default(sql`now()`).notNull(),
+  updatedAt: timestamp("updated_at").default(sql`now()`).notNull(),
+});
+
+export const insertEmployeeSchema = createInsertSchema(employees).omit({ 
+  id: true, 
+  createdAt: true, 
+  updatedAt: true,
+  passwordHash: true 
+}).extend({
+  password: z.string().min(6, "Password must be at least 6 characters"),
+});
+
+export type InsertEmployee = z.infer<typeof insertEmployeeSchema>;
+export type Employee = typeof employees.$inferSelect;
+
+// Employee sessions
+export const employeeSessions = pgTable("employee_sessions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  employeeId: varchar("employee_id").references(() => employees.id).notNull(),
+  token: varchar("token", { length: 255 }).unique().notNull(),
+  expiresAt: timestamp("expires_at").notNull(),
+  createdAt: timestamp("created_at").default(sql`now()`).notNull(),
+});
+
+export type EmployeeSession = typeof employeeSessions.$inferSelect;
+
+// Employee relations
+export const employeeRelations = relations(employees, ({ many }) => ({
+  sessions: many(employeeSessions),
+}));
+
+export const employeeSessionRelations = relations(employeeSessions, ({ one }) => ({
+  employee: one(employees, {
+    fields: [employeeSessions.employeeId],
+    references: [employees.id],
+  }),
+}));

@@ -44,6 +44,7 @@ import {
   AlertTriangle
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/useAuth";
 
 const gymSettingsSchema = z.object({
   gymName: z.string().min(1, "Gym name is required"),
@@ -71,6 +72,9 @@ type NotificationSettings = z.infer<typeof notificationSettingsSchema>;
 export default function Settings() {
   const [activeTab, setActiveTab] = useState("general");
   const { toast } = useToast();
+  const { employee } = useAuth();
+
+  const isAdmin = employee?.role === 'admin';
 
   // Default settings values
   const defaultGymSettings: GymSettings = {
@@ -136,7 +140,7 @@ export default function Settings() {
 
       <div className="p-6">
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-          <TabsList className="grid w-full grid-cols-5">
+          <TabsList className={`grid w-full ${isAdmin ? 'grid-cols-5' : 'grid-cols-3'}`}>
             <TabsTrigger value="general">
               <Building2 className="w-4 h-4 mr-2" />
               General
@@ -145,18 +149,27 @@ export default function Settings() {
               <Bell className="w-4 h-4 mr-2" />
               Notifications
             </TabsTrigger>
-            <TabsTrigger value="users">
-              <Users className="w-4 h-4 mr-2" />
-              Users
-            </TabsTrigger>
-            <TabsTrigger value="data">
-              <Database className="w-4 h-4 mr-2" />
-              Data
-            </TabsTrigger>
-            <TabsTrigger value="security">
-              <Shield className="w-4 h-4 mr-2" />
-              Security
-            </TabsTrigger>
+            {isAdmin && (
+              <TabsTrigger value="users">
+                <Users className="w-4 h-4 mr-2" />
+                Users
+                <Badge variant="secondary" className="ml-2">Admin</Badge>
+              </TabsTrigger>
+            )}
+            {isAdmin && (
+              <TabsTrigger value="data">
+                <Database className="w-4 h-4 mr-2" />
+                Data
+                <Badge variant="secondary" className="ml-2">Admin</Badge>
+              </TabsTrigger>
+            )}
+            {isAdmin && (
+              <TabsTrigger value="security">
+                <Shield className="w-4 h-4 mr-2" />
+                Security
+                <Badge variant="secondary" className="ml-2">Admin</Badge>
+              </TabsTrigger>
+            )}
           </TabsList>
 
           {/* General Settings */}

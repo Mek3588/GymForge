@@ -1,10 +1,149 @@
-import type { Express } from "express";
+import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
-import { insertMemberSchema, insertMembershipPlanSchema, insertCheckinSchema } from "@shared/schema";
+import { insertMemberSchema, insertMembershipPlanSchema, insertCheckinSchema, insertEmployeeSchema } from "@shared/schema";
 import { z } from "zod";
 
+// Authentication middleware
+const authenticateToken = async (req: Request, res: Response, next: NextFunction) => {
+  const authHeader = req.headers.authorization;
+  const token = authHeader && authHeader.split(' ')[1];
+
+  if (!token) {
+    return res.status(401).json({ message: 'Access token required' });
+  }
+
+  try {
+    const employee = await storage.validateEmployeeSession(token);
+    if (!employee) {
+      return res.status(401).json({ message: 'Invalid or expired token' });
+    }
+    (req as any).employee = employee;
+    next();
+  } catch (error) {
+    console.error('Token validation error:', error);
+    res.status(500).json({ message: 'Internal server error' });
+  }
+};
+
+// Role-based authorization middleware
+const requireRole = (requiredRole: string) => {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const employee = (req as any).employee;
+    
+    if (!employee) {
+      return res.status(401).json({ message: 'Authentication required' });
+    }
+
+    // Admin can access everything, others need specific roles
+    if (employee.role === 'admin' || employee.role === requiredRole) {
+      next();
+    } else {
+      res.status(403).json({ message: 'Insufficient permissions' });
+    }
+  };
+};
+
 export async function registerRoutes(app: Express): Promise<Server> {
+  
+  // Authentication routes (public)
+  app.post("/api/auth/login", async (req, res) => {
+    try {
+      const { username, password } = req.body;
+
+      if (!username || !password) {
+        return res.status(400).json({ message: 'Username and password required' });
+      }
+
+      const employee = await storage.authenticateEmployee(username, password);
+      if (!employee) {
+        return res.status(401).json({ message: 'Invalid credentials' });
+      }
+
+      const session = await storage.createEmployeeSession(employee.id);
+      
+      res.json({
+        employee: {
+          id: employee.id,
+          username: employee.username,
+          email: employee.email,
+          firstName: employee.firstName,
+          lastName: employee.lastName,
+          role: employee.role,
+        },
+        token: session.token,
+        expiresAt: session.expiresAt,
+      });
+    } catch (error) {
+      console.error('Login error:', error);
+      res.status(500).json({ message: 'Internal server error' });
+    }
+  });
+
+  app.post("/api/auth/logout", authenticateToken, async (req, res) => {
+    try {
+      const authHeader = req.headers.authorization;
+      const token = authHeader && authHeader.split(' ')[1];
+      
+      if (token) {
+        await storage.revokeEmployeeSession(token);
+      }
+      
+      res.json({ message: 'Logged out successfully' });
+    } catch (error) {
+      console.error('Logout error:', error);
+      res.status(500).json({ message: 'Internal server error' });
+    }
+  });
+
+  app.get("/api/auth/me", authenticateToken, async (req, res) => {
+    try {
+      const employee = (req as any).employee;
+      res.json({
+        id: employee.id,
+        username: employee.username,
+        email: employee.email,
+        firstName: employee.firstName,
+        lastName: employee.lastName,
+        role: employee.role,
+      });
+    } catch (error) {
+      console.error('Me endpoint error:', error);
+      res.status(500).json({ message: 'Internal server error' });
+    }
+  });
+
+  // Reports routes (admin only)
+  app.get("/api/reports/membership", authenticateToken, requireRole('admin'), async (req, res) => {
+    try {
+      const { startDate, endDate } = req.query;
+      const report = await storage.getMembershipReport(
+        startDate ? new Date(startDate as string) : undefined,
+        endDate ? new Date(endDate as string) : undefined
+      );
+      res.json(report);
+    } catch (error) {
+      console.error('Membership report error:', error);
+      res.status(500).json({ message: 'Failed to generate membership report' });
+    }
+  });
+
+  app.get("/api/reports/attendance", authenticateToken, requireRole('admin'), async (req, res) => {
+    try {
+      const { startDate, endDate } = req.query;
+      const report = await storage.getAttendanceReport(
+        startDate ? new Date(startDate as string) : undefined,
+        endDate ? new Date(endDate as string) : undefined
+      );
+      res.json(report);
+    } catch (error) {
+      console.error('Attendance report error:', error);
+      res.status(500).json({ message: 'Failed to generate attendance report' });
+    }
+  });
+
+  // All other routes require authentication
+  app.use('/api', authenticateToken);
   
   // Dashboard stats
   app.get("/api/dashboard/stats", async (req, res) => {
