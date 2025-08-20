@@ -6,9 +6,13 @@ import {
   type Checkin,
   type InsertCheckin,
   type MemberWithPlan,
-  type CheckinWithMember
+  type CheckinWithMember,
+  members,
+  membershipPlans,
+  checkins
 } from "@shared/schema";
-import { randomUUID } from "crypto";
+import { db } from "./db";
+import { eq, and, isNull, gte, lte, or, ilike, desc, sql } from "drizzle-orm";
 
 export interface IStorage {
   // Member operations
@@ -45,182 +49,333 @@ export interface IStorage {
   }>;
 }
 
-export class MemStorage implements IStorage {
-  private members: Map<string, Member>;
-  private membershipPlans: Map<string, MembershipPlan>;
-  private checkins: Map<string, Checkin>;
+export class DatabaseStorage implements IStorage {
+  async initializeSampleData() {
+    // Check if data already exists
+    const existingPlans = await db.select().from(membershipPlans).limit(1);
+    if (existingPlans.length > 0) return;
 
-  constructor() {
-    this.members = new Map();
-    this.membershipPlans = new Map();
-    this.checkins = new Map();
-    
-    // Initialize with some sample data
-    this.initializeSampleData();
-  }
-
-  private initializeSampleData() {
     // Create sample membership plans
-    const basicPlan: MembershipPlan = {
-      id: "basic-monthly",
-      name: "Basic Monthly",
-      description: "Perfect for beginners",
-      price: "49.00",
-      duration: 30,
-      features: ["Access to gym equipment", "Locker room access", "1 guest pass per month"],
-      isActive: true,
-    };
+    const samplePlans: InsertMembershipPlan[] = [
+      {
+        name: "Basic Monthly",
+        description: "Perfect for beginners",
+        price: "49.00",
+        duration: 30,
+        features: ["Access to gym equipment", "Locker room access", "1 guest pass per month"],
+        isActive: true,
+      },
+      {
+        name: "Premium Monthly",
+        description: "Enhanced experience",
+        price: "79.00",
+        duration: 30,
+        features: ["All Basic features", "Group fitness classes", "Nutrition consultation", "3 guest passes per month"],
+        isActive: true,
+      },
+      {
+        name: "VIP Annual",
+        description: "Ultimate experience",
+        price: "999.00",
+        duration: 365,
+        features: ["All Premium features", "Personal training sessions", "Priority booking", "Unlimited guest passes"],
+        isActive: true,
+      }
+    ];
 
-    const premiumPlan: MembershipPlan = {
-      id: "premium-monthly", 
-      name: "Premium Monthly",
-      description: "Enhanced experience",
-      price: "79.00",
-      duration: 30,
-      features: ["All Basic features", "Group fitness classes", "Nutrition consultation", "3 guest passes per month"],
-      isActive: true,
-    };
+    await db.insert(membershipPlans).values(samplePlans);
 
-    const vipPlan: MembershipPlan = {
-      id: "vip-annual",
-      name: "VIP Annual", 
-      description: "Ultimate experience",
-      price: "999.00",
-      duration: 365,
-      features: ["All Premium features", "Personal training sessions", "Priority booking", "Unlimited guest passes"],
-      isActive: true,
-    };
+    // Create sample members
+    const plans = await db.select().from(membershipPlans);
+    const basicPlan = plans.find(p => p.name === "Basic Monthly");
+    const premiumPlan = plans.find(p => p.name === "Premium Monthly");
 
-    this.membershipPlans.set(basicPlan.id, basicPlan);
-    this.membershipPlans.set(premiumPlan.id, premiumPlan);
-    this.membershipPlans.set(vipPlan.id, vipPlan);
+    if (basicPlan && premiumPlan) {
+      const sampleMembers: InsertMember[] = [
+        {
+          firstName: "John",
+          lastName: "Doe",
+          email: "john.doe@email.com",
+          phone: "+1-555-0101",
+          membershipPlanId: basicPlan.id,
+          membershipStartDate: new Date(),
+          membershipEndDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+          status: "active",
+          emergencyContact: "Jane Doe",
+          emergencyPhone: "+1-555-0102"
+        },
+        {
+          firstName: "Alice",
+          lastName: "Smith",
+          email: "alice.smith@email.com",
+          phone: "+1-555-0201",
+          membershipPlanId: premiumPlan.id,
+          membershipStartDate: new Date(),
+          membershipEndDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+          status: "active",
+          emergencyContact: "Bob Smith",
+          emergencyPhone: "+1-555-0202"
+        },
+        {
+          firstName: "Mike",
+          lastName: "Johnson",
+          email: "mike.johnson@email.com",
+          phone: "+1-555-0301",
+          membershipPlanId: basicPlan.id,
+          membershipStartDate: new Date(Date.now() - 25 * 24 * 60 * 60 * 1000),
+          membershipEndDate: new Date(Date.now() + 5 * 24 * 60 * 60 * 1000),
+          status: "active",
+          emergencyContact: "Sarah Johnson",
+          emergencyPhone: "+1-555-0302"
+        }
+      ];
+
+      await db.insert(members).values(sampleMembers);
+    }
   }
 
   // Member operations
   async getMember(id: string): Promise<Member | undefined> {
-    return this.members.get(id);
+    const [member] = await db.select().from(members).where(eq(members.id, id));
+    return member || undefined;
   }
 
   async getMemberByEmail(email: string): Promise<Member | undefined> {
-    return Array.from(this.members.values()).find(member => member.email === email);
+    const [member] = await db.select().from(members).where(eq(members.email, email));
+    return member || undefined;
   }
 
   async createMember(insertMember: InsertMember): Promise<Member> {
-    const id = randomUUID();
-    const member: Member = { 
-      ...insertMember, 
-      id, 
-      joinDate: new Date(),
-    };
-    this.members.set(id, member);
+    const [member] = await db
+      .insert(members)
+      .values(insertMember)
+      .returning();
     return member;
   }
 
   async updateMember(id: string, updates: Partial<InsertMember>): Promise<Member | undefined> {
-    const member = this.members.get(id);
-    if (!member) return undefined;
-    
-    const updatedMember = { ...member, ...updates };
-    this.members.set(id, updatedMember);
-    return updatedMember;
+    const [member] = await db
+      .update(members)
+      .set(updates)
+      .where(eq(members.id, id))
+      .returning();
+    return member || undefined;
   }
 
   async deleteMember(id: string): Promise<boolean> {
-    return this.members.delete(id);
+    const result = await db.delete(members).where(eq(members.id, id));
+    return result.rowCount > 0;
   }
 
   async getMembers(): Promise<MemberWithPlan[]> {
-    const members = Array.from(this.members.values());
-    return members.map(member => ({
-      ...member,
-      membershipPlan: member.membershipPlanId ? this.membershipPlans.get(member.membershipPlanId) : undefined
+    const result = await db
+      .select({
+        id: members.id,
+        firstName: members.firstName,
+        lastName: members.lastName,
+        email: members.email,
+        phone: members.phone,
+        membershipPlanId: members.membershipPlanId,
+        membershipStartDate: members.membershipStartDate,
+        membershipEndDate: members.membershipEndDate,
+        status: members.status,
+        joinDate: members.joinDate,
+        emergencyContact: members.emergencyContact,
+        emergencyPhone: members.emergencyPhone,
+        membershipPlan: membershipPlans,
+      })
+      .from(members)
+      .leftJoin(membershipPlans, eq(members.membershipPlanId, membershipPlans.id))
+      .orderBy(desc(members.joinDate));
+
+    return result.map(row => ({
+      id: row.id,
+      firstName: row.firstName,
+      lastName: row.lastName,
+      email: row.email,
+      phone: row.phone,
+      membershipPlanId: row.membershipPlanId,
+      membershipStartDate: row.membershipStartDate,
+      membershipEndDate: row.membershipEndDate,
+      status: row.status,
+      joinDate: row.joinDate,
+      emergencyContact: row.emergencyContact,
+      emergencyPhone: row.emergencyPhone,
+      membershipPlan: row.membershipPlan || undefined,
     }));
   }
 
   async searchMembers(query: string): Promise<MemberWithPlan[]> {
-    const allMembers = await this.getMembers();
-    const lowerQuery = query.toLowerCase();
-    return allMembers.filter(member => 
-      member.firstName.toLowerCase().includes(lowerQuery) ||
-      member.lastName.toLowerCase().includes(lowerQuery) ||
-      member.email.toLowerCase().includes(lowerQuery)
-    );
+    const result = await db
+      .select({
+        id: members.id,
+        firstName: members.firstName,
+        lastName: members.lastName,
+        email: members.email,
+        phone: members.phone,
+        membershipPlanId: members.membershipPlanId,
+        membershipStartDate: members.membershipStartDate,
+        membershipEndDate: members.membershipEndDate,
+        status: members.status,
+        joinDate: members.joinDate,
+        emergencyContact: members.emergencyContact,
+        emergencyPhone: members.emergencyPhone,
+        membershipPlan: membershipPlans,
+      })
+      .from(members)
+      .leftJoin(membershipPlans, eq(members.membershipPlanId, membershipPlans.id))
+      .where(
+        or(
+          ilike(members.firstName, `%${query}%`),
+          ilike(members.lastName, `%${query}%`),
+          ilike(members.email, `%${query}%`)
+        )
+      );
+
+    return result.map(row => ({
+      id: row.id,
+      firstName: row.firstName,
+      lastName: row.lastName,
+      email: row.email,
+      phone: row.phone,
+      membershipPlanId: row.membershipPlanId,
+      membershipStartDate: row.membershipStartDate,
+      membershipEndDate: row.membershipEndDate,
+      status: row.status,
+      joinDate: row.joinDate,
+      emergencyContact: row.emergencyContact,
+      emergencyPhone: row.emergencyPhone,
+      membershipPlan: row.membershipPlan || undefined,
+    }));
   }
 
   async getMembersByStatus(status: string): Promise<MemberWithPlan[]> {
-    const allMembers = await this.getMembers();
-    return allMembers.filter(member => member.status === status);
+    const result = await db
+      .select({
+        id: members.id,
+        firstName: members.firstName,
+        lastName: members.lastName,
+        email: members.email,
+        phone: members.phone,
+        membershipPlanId: members.membershipPlanId,
+        membershipStartDate: members.membershipStartDate,
+        membershipEndDate: members.membershipEndDate,
+        status: members.status,
+        joinDate: members.joinDate,
+        emergencyContact: members.emergencyContact,
+        emergencyPhone: members.emergencyPhone,
+        membershipPlan: membershipPlans,
+      })
+      .from(members)
+      .leftJoin(membershipPlans, eq(members.membershipPlanId, membershipPlans.id))
+      .where(eq(members.status, status));
+
+    return result.map(row => ({
+      id: row.id,
+      firstName: row.firstName,
+      lastName: row.lastName,
+      email: row.email,
+      phone: row.phone,
+      membershipPlanId: row.membershipPlanId,
+      membershipStartDate: row.membershipStartDate,
+      membershipEndDate: row.membershipEndDate,
+      status: row.status,
+      joinDate: row.joinDate,
+      emergencyContact: row.emergencyContact,
+      emergencyPhone: row.emergencyPhone,
+      membershipPlan: row.membershipPlan || undefined,
+    }));
   }
 
   // Membership plan operations
   async getMembershipPlan(id: string): Promise<MembershipPlan | undefined> {
-    return this.membershipPlans.get(id);
+    const [plan] = await db.select().from(membershipPlans).where(eq(membershipPlans.id, id));
+    return plan || undefined;
   }
 
   async createMembershipPlan(insertPlan: InsertMembershipPlan): Promise<MembershipPlan> {
-    const id = randomUUID();
-    const plan: MembershipPlan = { ...insertPlan, id };
-    this.membershipPlans.set(id, plan);
+    const [plan] = await db
+      .insert(membershipPlans)
+      .values(insertPlan)
+      .returning();
     return plan;
   }
 
   async updateMembershipPlan(id: string, updates: Partial<InsertMembershipPlan>): Promise<MembershipPlan | undefined> {
-    const plan = this.membershipPlans.get(id);
-    if (!plan) return undefined;
-    
-    const updatedPlan = { ...plan, ...updates };
-    this.membershipPlans.set(id, updatedPlan);
-    return updatedPlan;
+    const [plan] = await db
+      .update(membershipPlans)
+      .set(updates)
+      .where(eq(membershipPlans.id, id))
+      .returning();
+    return plan || undefined;
   }
 
   async deleteMembershipPlan(id: string): Promise<boolean> {
-    return this.membershipPlans.delete(id);
+    const result = await db.delete(membershipPlans).where(eq(membershipPlans.id, id));
+    return result.rowCount > 0;
   }
 
   async getMembershipPlans(): Promise<MembershipPlan[]> {
-    return Array.from(this.membershipPlans.values()).filter(plan => plan.isActive);
+    return await db.select().from(membershipPlans).where(eq(membershipPlans.isActive, true));
   }
 
   // Check-in operations
   async getCheckin(id: string): Promise<Checkin | undefined> {
-    return this.checkins.get(id);
+    const [checkin] = await db.select().from(checkins).where(eq(checkins.id, id));
+    return checkin || undefined;
   }
 
   async createCheckin(insertCheckin: InsertCheckin): Promise<Checkin> {
-    const id = randomUUID();
-    const checkin: Checkin = { 
-      ...insertCheckin, 
-      id, 
-      checkInTime: new Date(),
-    };
-    this.checkins.set(id, checkin);
+    const [checkin] = await db
+      .insert(checkins)
+      .values(insertCheckin)
+      .returning();
     return checkin;
   }
 
   async checkOut(memberId: string): Promise<Checkin | undefined> {
-    // Find active checkin for this member
-    const activeCheckin = Array.from(this.checkins.values())
-      .find(checkin => checkin.memberId === memberId && !checkin.checkOutTime);
-    
+    const [activeCheckin] = await db
+      .select()
+      .from(checkins)
+      .where(
+        and(
+          eq(checkins.memberId, memberId),
+          isNull(checkins.checkOutTime)
+        )
+      );
+
     if (!activeCheckin) return undefined;
-    
-    const updatedCheckin = { ...activeCheckin, checkOutTime: new Date() };
-    this.checkins.set(activeCheckin.id, updatedCheckin);
+
+    const [updatedCheckin] = await db
+      .update(checkins)
+      .set({ checkOutTime: new Date() })
+      .where(eq(checkins.id, activeCheckin.id))
+      .returning();
+
     return updatedCheckin;
   }
 
   async getActiveCheckins(): Promise<CheckinWithMember[]> {
-    const activeCheckins = Array.from(this.checkins.values())
-      .filter(checkin => !checkin.checkOutTime);
-    
-    const result: CheckinWithMember[] = [];
-    for (const checkin of activeCheckins) {
-      const member = this.members.get(checkin.memberId);
-      if (member) {
-        result.push({ ...checkin, member });
-      }
-    }
-    return result;
+    const result = await db
+      .select({
+        id: checkins.id,
+        memberId: checkins.memberId,
+        checkInTime: checkins.checkInTime,
+        checkOutTime: checkins.checkOutTime,
+        member: members,
+      })
+      .from(checkins)
+      .innerJoin(members, eq(checkins.memberId, members.id))
+      .where(isNull(checkins.checkOutTime))
+      .orderBy(desc(checkins.checkInTime));
+
+    return result.map(row => ({
+      id: row.id,
+      memberId: row.memberId,
+      checkInTime: row.checkInTime,
+      checkOutTime: row.checkOutTime,
+      member: row.member,
+    }));
   }
 
   async getTodaysCheckins(): Promise<CheckinWithMember[]> {
@@ -229,23 +384,39 @@ export class MemStorage implements IStorage {
     const tomorrow = new Date(today);
     tomorrow.setDate(tomorrow.getDate() + 1);
 
-    const todaysCheckins = Array.from(this.checkins.values())
-      .filter(checkin => checkin.checkInTime >= today && checkin.checkInTime < tomorrow);
-    
-    const result: CheckinWithMember[] = [];
-    for (const checkin of todaysCheckins) {
-      const member = this.members.get(checkin.memberId);
-      if (member) {
-        result.push({ ...checkin, member });
-      }
-    }
-    return result.sort((a, b) => b.checkInTime.getTime() - a.checkInTime.getTime());
+    const result = await db
+      .select({
+        id: checkins.id,
+        memberId: checkins.memberId,
+        checkInTime: checkins.checkInTime,
+        checkOutTime: checkins.checkOutTime,
+        member: members,
+      })
+      .from(checkins)
+      .innerJoin(members, eq(checkins.memberId, members.id))
+      .where(
+        and(
+          gte(checkins.checkInTime, today),
+          lte(checkins.checkInTime, tomorrow)
+        )
+      )
+      .orderBy(desc(checkins.checkInTime));
+
+    return result.map(row => ({
+      id: row.id,
+      memberId: row.memberId,
+      checkInTime: row.checkInTime,
+      checkOutTime: row.checkOutTime,
+      member: row.member,
+    }));
   }
 
   async getCheckinHistory(memberId: string): Promise<Checkin[]> {
-    return Array.from(this.checkins.values())
-      .filter(checkin => checkin.memberId === memberId)
-      .sort((a, b) => b.checkInTime.getTime() - a.checkInTime.getTime());
+    return await db
+      .select()
+      .from(checkins)
+      .where(eq(checkins.memberId, memberId))
+      .orderBy(desc(checkins.checkInTime));
   }
 
   async getDashboardStats(): Promise<{
@@ -254,32 +425,43 @@ export class MemStorage implements IStorage {
     monthlyRevenue: number;
     expiringSoon: number;
   }> {
-    const totalMembers = this.members.size;
+    // Get total members
+    const [totalMembersResult] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(members);
+    const totalMembers = totalMembersResult.count;
+
+    // Get active check-ins today
     const activeCheckins = await this.getActiveCheckins();
     const activeToday = activeCheckins.length;
 
-    // Calculate monthly revenue (simplified)
-    const activeMembers = Array.from(this.members.values()).filter(m => m.status === "active");
-    const monthlyRevenue = activeMembers.reduce((sum, member) => {
-      if (member.membershipPlanId) {
-        const plan = this.membershipPlans.get(member.membershipPlanId);
-        if (plan) {
-          return sum + parseFloat(plan.price);
-        }
-      }
-      return sum;
+    // Calculate monthly revenue
+    const revenueResult = await db
+      .select({
+        price: membershipPlans.price,
+      })
+      .from(members)
+      .innerJoin(membershipPlans, eq(members.membershipPlanId, membershipPlans.id))
+      .where(eq(members.status, "active"));
+
+    const monthlyRevenue = revenueResult.reduce((sum, row) => {
+      return sum + parseFloat(row.price);
     }, 0);
 
     // Count expiring soon (within 7 days)
     const sevenDaysFromNow = new Date();
     sevenDaysFromNow.setDate(sevenDaysFromNow.getDate() + 7);
     
-    const expiringSoon = Array.from(this.members.values())
-      .filter(member => 
-        member.membershipEndDate && 
-        member.membershipEndDate <= sevenDaysFromNow &&
-        member.status === "active"
-      ).length;
+    const [expiringSoonResult] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(members)
+      .where(
+        and(
+          lte(members.membershipEndDate, sevenDaysFromNow),
+          eq(members.status, "active")
+        )
+      );
+    const expiringSoon = expiringSoonResult.count;
 
     return {
       totalMembers,
@@ -290,4 +472,4 @@ export class MemStorage implements IStorage {
   }
 }
 
-export const storage = new MemStorage();
+export const storage = new DatabaseStorage();

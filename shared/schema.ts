@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { pgTable, text, varchar, decimal, integer, timestamp, boolean } from "drizzle-orm/pg-core";
+import { relations } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -57,6 +58,26 @@ export type Member = typeof members.$inferSelect;
 
 export type InsertCheckin = z.infer<typeof insertCheckinSchema>;
 export type Checkin = typeof checkins.$inferSelect;
+
+// Relations
+export const membershipPlanRelations = relations(membershipPlans, ({ many }) => ({
+  members: many(members),
+}));
+
+export const memberRelations = relations(members, ({ one, many }) => ({
+  membershipPlan: one(membershipPlans, {
+    fields: [members.membershipPlanId],
+    references: [membershipPlans.id],
+  }),
+  checkins: many(checkins),
+}));
+
+export const checkinRelations = relations(checkins, ({ one }) => ({
+  member: one(members, {
+    fields: [checkins.memberId],
+    references: [members.id],
+  }),
+}));
 
 // Enhanced types for API responses
 export type MemberWithPlan = Member & {
