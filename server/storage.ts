@@ -10,14 +10,22 @@ import {
   type Employee,
   type InsertEmployee,
   type EmployeeSession,
+  type Payment,
+  type InsertPayment,
+  type PaymentWithDetails,
+  type Notification,
+  type InsertNotification,
+  type NotificationWithEmployee,
   members,
   membershipPlans,
   checkins,
   employees,
-  employeeSessions
+  employeeSessions,
+  payments,
+  notifications
 } from "@shared/schema";
 import { db } from "./db";
-import { eq, and, isNull, gte, lte, or, ilike, desc, sql } from "drizzle-orm";
+import { eq, and, isNull, isNotNull, gte, lte, or, ilike, desc, sql } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 
 export interface IStorage {
@@ -75,6 +83,22 @@ export interface IStorage {
     peakHours: { hour: number; visits: number }[];
     topMembers: { member: Member; visits: number }[];
   }>;
+
+  // Payment operations
+  getPayment(id: string): Promise<Payment | undefined>;
+  createPayment(payment: InsertPayment): Promise<Payment>;
+  getPayments(): Promise<PaymentWithDetails[]>;
+  getMemberPayments(memberId: string): Promise<PaymentWithDetails[]>;
+  getPaymentsByDateRange(startDate: Date, endDate: Date): Promise<PaymentWithDetails[]>;
+  updatePaymentStatus(id: string, status: string): Promise<Payment | undefined>;
+
+  // Notification operations
+  getNotification(id: string): Promise<Notification | undefined>;
+  createNotification(notification: InsertNotification): Promise<Notification>;
+  getNotifications(targetUserId?: string, unreadOnly?: boolean): Promise<NotificationWithEmployee[]>;
+  markNotificationAsRead(id: string): Promise<Notification | undefined>;
+  markAllNotificationsAsRead(targetUserId: string): Promise<boolean>;
+  deleteExpiredNotifications(): Promise<boolean>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -768,6 +792,210 @@ export class DatabaseStorage implements IStorage {
       peakHours,
       topMembers,
     };
+  }
+
+  // Payment operations
+  async getPayment(id: string): Promise<Payment | undefined> {
+    const [payment] = await db.select().from(payments).where(eq(payments.id, id));
+    return payment;
+  }
+
+  async createPayment(payment: InsertPayment): Promise<Payment> {
+    const [result] = await db.insert(payments).values(payment).returning();
+    
+    // Create notification for payment
+    await this.createNotification({
+      title: "Payment Processed",
+      message: `Payment of $${payment.amount} has been processed successfully`,
+      type: "payment",
+      priority: "medium",
+      targetUserId: payment.processedBy,
+      targetUserType: "employee",
+      relatedEntityId: result.id,
+      relatedEntityType: "payment",
+      createdBy: payment.processedBy,
+    });
+
+    return result;
+  }
+
+  async getPayments(): Promise<PaymentWithDetails[]> {
+    const results = await db
+      .select({
+        payment: payments,
+        member: members,
+        membershipPlan: membershipPlans,
+        processedByEmployee: employees,
+      })
+      .from(payments)
+      .innerJoin(members, eq(payments.memberId, members.id))
+      .leftJoin(membershipPlans, eq(payments.membershipPlanId, membershipPlans.id))
+      .innerJoin(employees, eq(payments.processedBy, employees.id))
+      .orderBy(desc(payments.paymentDate));
+
+    return results.map(row => ({
+      ...row.payment,
+      member: row.member,
+      membershipPlan: row.membershipPlan || undefined,
+      processedByEmployee: row.processedByEmployee,
+    }));
+  }
+
+  async getMemberPayments(memberId: string): Promise<PaymentWithDetails[]> {
+    const results = await db
+      .select({
+        payment: payments,
+        member: members,
+        membershipPlan: membershipPlans,
+        processedByEmployee: employees,
+      })
+      .from(payments)
+      .innerJoin(members, eq(payments.memberId, members.id))
+      .leftJoin(membershipPlans, eq(payments.membershipPlanId, membershipPlans.id))
+      .innerJoin(employees, eq(payments.processedBy, employees.id))
+      .where(eq(payments.memberId, memberId))
+      .orderBy(desc(payments.paymentDate));
+
+    return results.map(row => ({
+      ...row.payment,
+      member: row.member,
+      membershipPlan: row.membershipPlan || undefined,
+      processedByEmployee: row.processedByEmployee,
+    }));
+  }
+
+  async getPaymentsByDateRange(startDate: Date, endDate: Date): Promise<PaymentWithDetails[]> {
+    const results = await db
+      .select({
+        payment: payments,
+        member: members,
+        membershipPlan: membershipPlans,
+        processedByEmployee: employees,
+      })
+      .from(payments)
+      .innerJoin(members, eq(payments.memberId, members.id))
+      .leftJoin(membershipPlans, eq(payments.membershipPlanId, membershipPlans.id))
+      .innerJoin(employees, eq(payments.processedBy, employees.id))
+      .where(
+        and(
+          gte(payments.paymentDate, startDate),
+          lte(payments.paymentDate, endDate)
+        )
+      )
+      .orderBy(desc(payments.paymentDate));
+
+    return results.map(row => ({
+      ...row.payment,
+      member: row.member,
+      membershipPlan: row.membershipPlan || undefined,
+      processedByEmployee: row.processedByEmployee,
+    }));
+  }
+
+  async updatePaymentStatus(id: string, status: string): Promise<Payment | undefined> {
+    const [result] = await db
+      .update(payments)
+      .set({ paymentStatus: status })
+      .where(eq(payments.id, id))
+      .returning();
+
+    if (result) {
+      // Create notification for status change
+      await this.createNotification({
+        title: "Payment Status Updated",
+        message: `Payment status has been changed to: ${status}`,
+        type: "payment",
+        priority: "medium",
+        targetUserId: result.processedBy,
+        targetUserType: "employee",
+        relatedEntityId: result.id,
+        relatedEntityType: "payment",
+        createdBy: result.processedBy,
+      });
+    }
+
+    return result;
+  }
+
+  // Notification operations
+  async getNotification(id: string): Promise<Notification | undefined> {
+    const [notification] = await db.select().from(notifications).where(eq(notifications.id, id));
+    return notification;
+  }
+
+  async createNotification(notification: InsertNotification): Promise<Notification> {
+    const [result] = await db.insert(notifications).values(notification).returning();
+    return result;
+  }
+
+  async getNotifications(targetUserId?: string, unreadOnly?: boolean): Promise<NotificationWithEmployee[]> {
+    const conditions = [];
+
+    if (targetUserId) {
+      conditions.push(
+        or(
+          eq(notifications.targetUserId, targetUserId),
+          isNull(notifications.targetUserId) // broadcast notifications
+        )
+      );
+    }
+
+    if (unreadOnly) {
+      conditions.push(eq(notifications.isRead, false));
+    }
+
+    const results = await db
+      .select({
+        notification: notifications,
+        createdByEmployee: employees,
+      })
+      .from(notifications)
+      .leftJoin(employees, eq(notifications.createdBy, employees.id))
+      .where(conditions.length > 0 ? and(...conditions) : undefined)
+      .orderBy(desc(notifications.createdAt));
+
+    return results.map(row => ({
+      ...row.notification,
+      createdByEmployee: row.createdByEmployee || undefined,
+    }));
+  }
+
+  async markNotificationAsRead(id: string): Promise<Notification | undefined> {
+    const [result] = await db
+      .update(notifications)
+      .set({ isRead: true })
+      .where(eq(notifications.id, id))
+      .returning();
+
+    return result;
+  }
+
+  async markAllNotificationsAsRead(targetUserId: string): Promise<boolean> {
+    await db
+      .update(notifications)
+      .set({ isRead: true })
+      .where(
+        or(
+          eq(notifications.targetUserId, targetUserId),
+          isNull(notifications.targetUserId)
+        )
+      );
+
+    return true;
+  }
+
+  async deleteExpiredNotifications(): Promise<boolean> {
+    const now = new Date();
+    await db
+      .delete(notifications)
+      .where(
+        and(
+          isNotNull(notifications.expiresAt),
+          lte(notifications.expiresAt, now)
+        )
+      );
+
+    return true;
   }
 }
 

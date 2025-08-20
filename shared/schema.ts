@@ -136,3 +136,88 @@ export const employeeSessionRelations = relations(employeeSessions, ({ one }) =>
     references: [employees.id],
   }),
 }));
+
+// Payment system
+export const payments = pgTable("payments", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  memberId: varchar("member_id").references(() => members.id).notNull(),
+  membershipPlanId: varchar("membership_plan_id").references(() => membershipPlans.id),
+  amount: decimal("amount", { precision: 10, scale: 2 }).notNull(),
+  paymentMethod: varchar("payment_method", { length: 50 }).notNull(), // cash, card, bank_transfer, etc.
+  paymentStatus: varchar("payment_status", { length: 20 }).notNull().default("completed"), // pending, completed, failed, refunded
+  transactionReference: varchar("transaction_reference", { length: 100 }),
+  receiptImageUrl: varchar("receipt_image_url", { length: 500 }), // for uploaded transaction screenshots
+  notes: text("notes"),
+  processedBy: varchar("processed_by").references(() => employees.id).notNull(),
+  paymentDate: timestamp("payment_date").default(sql`now()`).notNull(),
+  createdAt: timestamp("created_at").default(sql`now()`).notNull(),
+});
+
+// Notifications system
+export const notifications = pgTable("notifications", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  title: varchar("title", { length: 200 }).notNull(),
+  message: text("message").notNull(),
+  type: varchar("type", { length: 50 }).notNull(), // payment, membership, checkin, system, etc.
+  priority: varchar("priority", { length: 20 }).notNull().default("medium"), // low, medium, high, urgent
+  isRead: boolean("is_read").default(false).notNull(),
+  targetUserId: varchar("target_user_id"), // if null, broadcast to all
+  targetUserType: varchar("target_user_type", { length: 20 }).default("employee"), // employee, member
+  relatedEntityId: varchar("related_entity_id"), // payment id, member id, etc.
+  relatedEntityType: varchar("related_entity_type", { length: 50 }), // payment, member, checkin, etc.
+  createdBy: varchar("created_by").references(() => employees.id),
+  createdAt: timestamp("created_at").default(sql`now()`).notNull(),
+  expiresAt: timestamp("expires_at"), // auto-delete old notifications
+});
+
+export const insertPaymentSchema = createInsertSchema(payments).omit({
+  id: true,
+  paymentDate: true,
+  createdAt: true,
+});
+
+export const insertNotificationSchema = createInsertSchema(notifications).omit({
+  id: true,
+  createdAt: true,
+});
+
+export type InsertPayment = z.infer<typeof insertPaymentSchema>;
+export type Payment = typeof payments.$inferSelect;
+
+export type InsertNotification = z.infer<typeof insertNotificationSchema>;
+export type Notification = typeof notifications.$inferSelect;
+
+// Payment relations
+export const paymentRelations = relations(payments, ({ one }) => ({
+  member: one(members, {
+    fields: [payments.memberId],
+    references: [members.id],
+  }),
+  membershipPlan: one(membershipPlans, {
+    fields: [payments.membershipPlanId],
+    references: [membershipPlans.id],
+  }),
+  processedByEmployee: one(employees, {
+    fields: [payments.processedBy],
+    references: [employees.id],
+  }),
+}));
+
+// Notification relations  
+export const notificationRelations = relations(notifications, ({ one }) => ({
+  createdByEmployee: one(employees, {
+    fields: [notifications.createdBy],
+    references: [employees.id],
+  }),
+}));
+
+// Enhanced types for API responses
+export type PaymentWithDetails = Payment & {
+  member: Member;
+  membershipPlan?: MembershipPlan;
+  processedByEmployee: Employee;
+};
+
+export type NotificationWithEmployee = Notification & {
+  createdByEmployee?: Employee;
+};

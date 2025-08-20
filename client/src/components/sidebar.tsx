@@ -1,7 +1,10 @@
 import { Link, useLocation } from "wouter";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/useAuth";
+import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { apiRequest } from "@/lib/queryClient";
 import { 
   Dumbbell, 
   LayoutDashboard, 
@@ -10,7 +13,9 @@ import {
   LogIn, 
   BarChart3, 
   Settings,
-  LogOut 
+  LogOut,
+  DollarSign,
+  Bell
 } from "lucide-react";
 
 const navigation = [
@@ -18,6 +23,8 @@ const navigation = [
   { name: "Members", href: "/members", icon: Users },
   { name: "Memberships", href: "/memberships", icon: CreditCard },
   { name: "Check-in/Out", href: "/checkin", icon: LogIn },
+  { name: "Payments", href: "/payments", icon: DollarSign },
+  { name: "Notifications", href: "/notifications", icon: Bell },
   { name: "Reports", href: "/reports", icon: BarChart3 },
   { name: "Settings", href: "/settings", icon: Settings },
 ];
@@ -25,6 +32,14 @@ const navigation = [
 export default function Sidebar() {
   const [location] = useLocation();
   const { employee, logout } = useAuth();
+
+  // Fetch unread notification count
+  const { data: unreadNotifications = [] } = useQuery({
+    queryKey: ["/api/notifications", { unread: true }],
+    queryFn: () => apiRequest("/api/notifications?unread=true"),
+    retry: false,
+    enabled: !!employee,
+  });
 
   const handleLogout = async () => {
     await logout();
@@ -43,20 +58,32 @@ export default function Sidebar() {
             {navigation.map((item) => {
               const Icon = item.icon;
               const isActive = location === item.href;
+              const isNotifications = item.href === "/notifications";
+              const unreadCount = unreadNotifications.length;
               
               return (
                 <Link
                   key={item.name}
                   href={item.href}
                   className={cn(
-                    "flex items-center p-3 rounded-lg transition-colors font-medium",
+                    "flex items-center justify-between p-3 rounded-lg transition-colors font-medium",
                     isActive
                       ? "bg-primary text-white"
                       : "text-gray-300 hover:text-white hover:bg-blue-700"
                   )}
                 >
-                  <Icon className="w-5 h-5 mr-3" />
-                  <span>{item.name}</span>
+                  <div className="flex items-center">
+                    <Icon className="w-5 h-5 mr-3" />
+                    <span>{item.name}</span>
+                  </div>
+                  {isNotifications && unreadCount > 0 && (
+                    <Badge 
+                      variant="destructive" 
+                      className="ml-2 px-2 py-1 text-xs min-w-[20px] h-5 flex items-center justify-center"
+                    >
+                      {unreadCount > 99 ? '99+' : unreadCount}
+                    </Badge>
+                  )}
                 </Link>
               );
             })}

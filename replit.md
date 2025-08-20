@@ -2,7 +2,7 @@
 
 ## Overview
 
-FitGym Pro is a full-stack gym management application designed to streamline gym operations through member management, check-in/check-out tracking, membership plans, and comprehensive reporting. The system provides an intuitive dashboard for gym administrators to manage their facility efficiently, track member activities, and monitor business metrics in real-time.
+FitGym Pro is a comprehensive gym management system designed for employee use (reception and admin staff) with complete member management, check-in/check-out tracking, membership plans, payment processing with receipt uploads, push notifications for major actions, and detailed reporting. The system features role-based access control, real-time notifications, and transaction management with receipt image uploads.
 
 ## User Preferences
 
@@ -29,6 +29,9 @@ Preferred communication style: Simple, everyday language.
 - **Members**: User profiles with contact information, membership details, and status tracking
 - **Membership Plans**: Flexible pricing tiers with features, duration, and pricing
 - **Check-ins**: Time-tracking system for gym attendance with check-in/check-out functionality
+- **Employees**: Staff authentication system with role-based access (admin/reception)
+- **Payments**: Transaction records with receipt image uploads, multiple payment methods, and status tracking
+- **Notifications**: Push notification system for major actions with priority levels and targeting
 - **Dashboard Stats**: Aggregated metrics for business intelligence and reporting
 
 ### Development Environment

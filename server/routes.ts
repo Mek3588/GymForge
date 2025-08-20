@@ -1,7 +1,7 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
-import { insertMemberSchema, insertMembershipPlanSchema, insertCheckinSchema, insertEmployeeSchema } from "@shared/schema";
+import { insertMemberSchema, insertMembershipPlanSchema, insertCheckinSchema, insertEmployeeSchema, insertPaymentSchema, insertNotificationSchema } from "@shared/schema";
 import { z } from "zod";
 
 // Authentication middleware
@@ -341,6 +341,120 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json(history);
     } catch (error) {
       res.status(500).json({ message: "Failed to fetch check-in history" });
+    }
+  });
+
+  // Payment routes
+  app.get("/api/payments", authenticateToken, async (req, res) => {
+    try {
+      const payments = await storage.getPayments();
+      res.json(payments);
+    } catch (error) {
+      console.error('Failed to fetch payments:', error);
+      res.status(500).json({ message: "Failed to fetch payments" });
+    }
+  });
+
+  app.get("/api/payments/member/:memberId", authenticateToken, async (req, res) => {
+    try {
+      const payments = await storage.getMemberPayments(req.params.memberId);
+      res.json(payments);
+    } catch (error) {
+      console.error('Failed to fetch member payments:', error);
+      res.status(500).json({ message: "Failed to fetch member payments" });
+    }
+  });
+
+  app.post("/api/payments", authenticateToken, async (req, res) => {
+    try {
+      const employee = (req as any).employee;
+      const paymentData = {
+        ...req.body,
+        processedBy: employee.id
+      };
+      const validatedData = insertPaymentSchema.parse(paymentData);
+      const payment = await storage.createPayment(validatedData);
+      res.status(201).json(payment);
+    } catch (error) {
+      console.error('Failed to create payment:', error);
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: "Validation error", errors: error.errors });
+      }
+      res.status(500).json({ message: "Failed to create payment" });
+    }
+  });
+
+  app.patch("/api/payments/:id/status", authenticateToken, requireRole('admin'), async (req, res) => {
+    try {
+      const { status } = req.body;
+      if (!status) {
+        return res.status(400).json({ message: "Payment status is required" });
+      }
+      
+      const payment = await storage.updatePaymentStatus(req.params.id, status);
+      if (!payment) {
+        return res.status(404).json({ message: "Payment not found" });
+      }
+      res.json(payment);
+    } catch (error) {
+      console.error('Failed to update payment status:', error);
+      res.status(500).json({ message: "Failed to update payment status" });
+    }
+  });
+
+  // Notification routes
+  app.get("/api/notifications", authenticateToken, async (req, res) => {
+    try {
+      const employee = (req as any).employee;
+      const unreadOnly = req.query.unread === 'true';
+      const notifications = await storage.getNotifications(employee.id, unreadOnly);
+      res.json(notifications);
+    } catch (error) {
+      console.error('Failed to fetch notifications:', error);
+      res.status(500).json({ message: "Failed to fetch notifications" });
+    }
+  });
+
+  app.post("/api/notifications", authenticateToken, requireRole('admin'), async (req, res) => {
+    try {
+      const employee = (req as any).employee;
+      const notificationData = {
+        ...req.body,
+        createdBy: employee.id
+      };
+      const validatedData = insertNotificationSchema.parse(notificationData);
+      const notification = await storage.createNotification(validatedData);
+      res.status(201).json(notification);
+    } catch (error) {
+      console.error('Failed to create notification:', error);
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: "Validation error", errors: error.errors });
+      }
+      res.status(500).json({ message: "Failed to create notification" });
+    }
+  });
+
+  app.patch("/api/notifications/:id/read", authenticateToken, async (req, res) => {
+    try {
+      const notification = await storage.markNotificationAsRead(req.params.id);
+      if (!notification) {
+        return res.status(404).json({ message: "Notification not found" });
+      }
+      res.json(notification);
+    } catch (error) {
+      console.error('Failed to mark notification as read:', error);
+      res.status(500).json({ message: "Failed to mark notification as read" });
+    }
+  });
+
+  app.patch("/api/notifications/read-all", authenticateToken, async (req, res) => {
+    try {
+      const employee = (req as any).employee;
+      const success = await storage.markAllNotificationsAsRead(employee.id);
+      res.json({ success });
+    } catch (error) {
+      console.error('Failed to mark all notifications as read:', error);
+      res.status(500).json({ message: "Failed to mark all notifications as read" });
     }
   });
 
