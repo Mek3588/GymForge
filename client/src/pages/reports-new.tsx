@@ -8,7 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
 import { TrendingUp, Users, Calendar, DollarSign, Clock, Trophy } from 'lucide-react';
-import { apiRequest } from '@/hooks/useAuth';
+import { apiRequest } from '@/lib/queryClient';
 import { format } from 'date-fns';
 
 interface MembershipReport {

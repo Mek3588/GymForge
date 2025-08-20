@@ -107,33 +107,3 @@ export const useAuth = () => {
   return context;
 };
 
-// API request helper with authentication
-export const apiRequest = async (url: string, options: RequestInit = {}) => {
-  const token = localStorage.getItem('authToken');
-  
-  const config: RequestInit = {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token && { 'Authorization': `Bearer ${token}` }),
-      ...options.headers,
-    },
-  };
-
-  const response = await fetch(url, config);
-
-  if (response.status === 401) {
-    // Token expired or invalid, logout
-    localStorage.removeItem('authToken');
-    localStorage.removeItem('authEmployee');
-    window.location.href = '/login';
-    throw new Error('Session expired. Please login again.');
-  }
-
-  if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.message || 'Request failed');
-  }
-
-  return response.json();
-};
