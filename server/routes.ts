@@ -1,7 +1,17 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
-import { insertMemberSchema, insertMembershipPlanSchema, insertCheckinSchema, insertEmployeeSchema, insertPaymentSchema, insertNotificationSchema } from "@shared/schema";
+import { 
+  insertMemberSchema, 
+  insertMembershipPlanSchema, 
+  insertCheckinSchema, 
+  insertEmployeeSchema, 
+  insertPaymentSchema, 
+  insertNotificationSchema,
+  insertSmsTemplateSchema,
+  insertSmsCampaignSchema,
+  insertSmsSettingsSchema
+} from "@shared/schema";
 import { z } from "zod";
 
 // Authentication middleware
@@ -455,6 +465,214 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error('Failed to mark all notifications as read:', error);
       res.status(500).json({ message: "Failed to mark all notifications as read" });
+    }
+  });
+
+  // SMS Marketing routes
+  // Templates
+  app.get("/api/sms/templates", authenticateToken, async (req, res) => {
+    try {
+      const templates = await storage.getSmsTemplates();
+      res.json(templates);
+    } catch (error) {
+      console.error('Failed to fetch SMS templates:', error);
+      res.status(500).json({ message: "Failed to fetch SMS templates" });
+    }
+  });
+
+  app.post("/api/sms/templates", authenticateToken, requireRole('admin'), async (req, res) => {
+    try {
+      const employee = (req as any).employee;
+      const templateData = {
+        ...req.body,
+        createdBy: employee.id
+      };
+      const validatedData = insertSmsTemplateSchema.parse(templateData);
+      const template = await storage.createSmsTemplate(validatedData);
+      res.status(201).json(template);
+    } catch (error) {
+      console.error('Failed to create SMS template:', error);
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: "Validation error", errors: error.errors });
+      }
+      res.status(500).json({ message: "Failed to create SMS template" });
+    }
+  });
+
+  app.put("/api/sms/templates/:id", authenticateToken, requireRole('admin'), async (req, res) => {
+    try {
+      const template = await storage.updateSmsTemplate(req.params.id, req.body);
+      if (!template) {
+        return res.status(404).json({ message: "Template not found" });
+      }
+      res.json(template);
+    } catch (error) {
+      console.error('Failed to update SMS template:', error);
+      res.status(500).json({ message: "Failed to update SMS template" });
+    }
+  });
+
+  app.delete("/api/sms/templates/:id", authenticateToken, requireRole('admin'), async (req, res) => {
+    try {
+      const success = await storage.deleteSmsTemplate(req.params.id);
+      if (!success) {
+        return res.status(404).json({ message: "Template not found" });
+      }
+      res.json({ message: "Template deleted successfully" });
+    } catch (error) {
+      console.error('Failed to delete SMS template:', error);
+      res.status(500).json({ message: "Failed to delete SMS template" });
+    }
+  });
+
+  // Campaigns
+  app.get("/api/sms/campaigns", authenticateToken, async (req, res) => {
+    try {
+      const campaigns = await storage.getSmsCampaigns();
+      res.json(campaigns);
+    } catch (error) {
+      console.error('Failed to fetch SMS campaigns:', error);
+      res.status(500).json({ message: "Failed to fetch SMS campaigns" });
+    }
+  });
+
+  app.post("/api/sms/campaigns", authenticateToken, requireRole('admin'), async (req, res) => {
+    try {
+      const employee = (req as any).employee;
+      const campaignData = {
+        ...req.body,
+        createdBy: employee.id
+      };
+      const validatedData = insertSmsCampaignSchema.parse(campaignData);
+      
+      // Get target members count
+      const targetMembers = await storage.getMembersForTargetType(
+        validatedData.targetType, 
+        validatedData.targetMemberIds || undefined
+      );
+      
+      campaignData.totalRecipients = targetMembers.length;
+      
+      const campaign = await storage.createSmsCampaign(campaignData);
+      res.status(201).json(campaign);
+    } catch (error) {
+      console.error('Failed to create SMS campaign:', error);
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: "Validation error", errors: error.errors });
+      }
+      res.status(500).json({ message: "Failed to create SMS campaign" });
+    }
+  });
+
+  app.post("/api/sms/campaigns/:id/send", authenticateToken, requireRole('admin'), async (req, res) => {
+    try {
+      const campaignId = req.params.id;
+      
+      // This is a simulation - in real implementation, integrate with SMS service
+      // For now, we'll mark messages as sent and update campaign stats
+      
+      const messages = await storage.getSmsMessages(campaignId);
+      let successfulSends = 0;
+      let failedSends = 0;
+      
+      for (const message of messages) {
+        try {
+          // Simulate SMS sending (90% success rate for demo)
+          const success = Math.random() > 0.1;
+          if (success) {
+            await storage.updateSmsMessageStatus(message.id, 'sent');
+            successfulSends++;
+          } else {
+            await storage.updateSmsMessageStatus(message.id, 'failed', 'Simulated delivery failure');
+            failedSends++;
+          }
+        } catch (error) {
+          await storage.updateSmsMessageStatus(message.id, 'failed', 'Processing error');
+          failedSends++;
+        }
+      }
+      
+      await storage.updateSmsCampaignStats(campaignId, successfulSends, failedSends);
+      
+      // Create notification for campaign completion
+      await storage.createNotification({
+        title: "SMS Campaign Completed",
+        message: `Campaign sent to ${successfulSends + failedSends} recipients. ${successfulSends} successful, ${failedSends} failed.`,
+        type: "sms_campaign",
+        priority: "medium",
+        targetUserId: (req as any).employee.id,
+        targetUserType: "employee",
+        relatedEntityId: campaignId,
+        relatedEntityType: "sms_campaign",
+        createdBy: (req as any).employee.id,
+      });
+      
+      res.json({ 
+        message: "Campaign sent successfully", 
+        successfulSends, 
+        failedSends,
+        totalSent: successfulSends + failedSends
+      });
+    } catch (error) {
+      console.error('Failed to send SMS campaign:', error);
+      res.status(500).json({ message: "Failed to send SMS campaign" });
+    }
+  });
+
+  // Messages
+  app.get("/api/sms/messages", authenticateToken, async (req, res) => {
+    try {
+      const campaignId = req.query.campaignId as string;
+      const messages = await storage.getSmsMessages(campaignId);
+      res.json(messages);
+    } catch (error) {
+      console.error('Failed to fetch SMS messages:', error);
+      res.status(500).json({ message: "Failed to fetch SMS messages" });
+    }
+  });
+
+  // Settings
+  app.get("/api/sms/settings", authenticateToken, async (req, res) => {
+    try {
+      let settings = await storage.getSmsSettings();
+      if (!settings) {
+        settings = await storage.initializeSmsSettings();
+      }
+      res.json(settings);
+    } catch (error) {
+      console.error('Failed to fetch SMS settings:', error);
+      res.status(500).json({ message: "Failed to fetch SMS settings" });
+    }
+  });
+
+  app.put("/api/sms/settings", authenticateToken, requireRole('admin'), async (req, res) => {
+    try {
+      const employee = (req as any).employee;
+      const settingsData = {
+        ...req.body,
+        updatedBy: employee.id
+      };
+      const validatedData = insertSmsSettingsSchema.parse(settingsData);
+      const settings = await storage.updateSmsSettings(validatedData);
+      res.json(settings);
+    } catch (error) {
+      console.error('Failed to update SMS settings:', error);
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: "Validation error", errors: error.errors });
+      }
+      res.status(500).json({ message: "Failed to update SMS settings" });
+    }
+  });
+
+  // Marketing automation helpers
+  app.get("/api/sms/members/overdue", authenticateToken, async (req, res) => {
+    try {
+      const daysBefore = parseInt(req.query.days as string) || 3;
+      const members = await storage.getMembersWithOverduePayments(daysBefore);
+      res.json(members);
+    } catch (error) {
+      console.error('Failed to fetch overdue members:', error);
+      res.status(500).json({ message: "Failed to fetch overdue members" });
     }
   });
 

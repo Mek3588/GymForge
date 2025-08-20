@@ -16,13 +16,27 @@ import {
   type Notification,
   type InsertNotification,
   type NotificationWithEmployee,
+  type SmsTemplate,
+  type InsertSmsTemplate,
+  type SmsCampaign,
+  type InsertSmsCampaign,
+  type SmsCampaignWithDetails,
+  type SmsMessage,
+  type InsertSmsMessage,
+  type SmsMessageWithDetails,
+  type SmsSettings,
+  type InsertSmsSettings,
   members,
   membershipPlans,
   checkins,
   employees,
   employeeSessions,
   payments,
-  notifications
+  notifications,
+  smsTemplates,
+  smsCampaigns,
+  smsMessages,
+  smsSettings
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, and, isNull, isNotNull, gte, lte, or, ilike, desc, sql } from "drizzle-orm";
@@ -99,10 +113,39 @@ export interface IStorage {
   markNotificationAsRead(id: string): Promise<Notification | undefined>;
   markAllNotificationsAsRead(targetUserId: string): Promise<boolean>;
   deleteExpiredNotifications(): Promise<boolean>;
+
+  // SMS Marketing operations
+  // Templates
+  getSmsTemplates(): Promise<SmsTemplate[]>;
+  createSmsTemplate(template: InsertSmsTemplate): Promise<SmsTemplate>;
+  updateSmsTemplate(id: string, template: Partial<InsertSmsTemplate>): Promise<SmsTemplate | undefined>;
+  deleteSmsTemplate(id: string): Promise<boolean>;
+  
+  // Campaigns
+  getSmsCampaigns(): Promise<SmsCampaignWithDetails[]>;
+  createSmsCampaign(campaign: InsertSmsCampaign): Promise<SmsCampaign>;
+  updateSmsCampaign(id: string, campaign: Partial<InsertSmsCampaign>): Promise<SmsCampaign | undefined>;
+  updateSmsCampaignStats(id: string, successfulSends: number, failedSends: number): Promise<SmsCampaign | undefined>;
+  
+  // Messages
+  getSmsMessages(campaignId?: string): Promise<SmsMessageWithDetails[]>;
+  createSmsMessage(message: InsertSmsMessage): Promise<SmsMessage>;
+  updateSmsMessageStatus(id: string, status: string, errorMessage?: string): Promise<SmsMessage | undefined>;
+  
+  // Settings
+  getSmsSettings(): Promise<SmsSettings | undefined>;
+  updateSmsSettings(settings: InsertSmsSettings): Promise<SmsSettings>;
+  initializeSmsSettings(): Promise<SmsSettings>;
+  
+  // Marketing automation
+  getMembersWithOverduePayments(daysBefore?: number): Promise<Member[]>;
+  getMembersForTargetType(targetType: string, memberIds?: string[]): Promise<Member[]>;
 }
 
 export class DatabaseStorage implements IStorage {
   async initializeSampleData() {
+    // Initialize SMS settings first
+    await this.initializeSmsSettings();
     // Check if data already exists
     const existingPlans = await db.select().from(membershipPlans).limit(1);
     if (existingPlans.length > 0) return;
@@ -996,6 +1039,210 @@ export class DatabaseStorage implements IStorage {
       );
 
     return true;
+  }
+
+  // SMS Marketing operations
+  // Templates
+  async getSmsTemplates(): Promise<SmsTemplate[]> {
+    return await db.select().from(smsTemplates).orderBy(desc(smsTemplates.createdAt));
+  }
+
+  async createSmsTemplate(template: InsertSmsTemplate): Promise<SmsTemplate> {
+    const [result] = await db.insert(smsTemplates).values(template).returning();
+    return result;
+  }
+
+  async updateSmsTemplate(id: string, template: Partial<InsertSmsTemplate>): Promise<SmsTemplate | undefined> {
+    const [result] = await db
+      .update(smsTemplates)
+      .set({ ...template, updatedAt: new Date() })
+      .where(eq(smsTemplates.id, id))
+      .returning();
+    return result;
+  }
+
+  async deleteSmsTemplate(id: string): Promise<boolean> {
+    const result = await db.delete(smsTemplates).where(eq(smsTemplates.id, id));
+    return result.rowCount > 0;
+  }
+
+  // Campaigns
+  async getSmsCampaigns(): Promise<SmsCampaignWithDetails[]> {
+    const results = await db
+      .select({
+        campaign: smsCampaigns,
+        template: smsTemplates,
+        createdByEmployee: employees,
+      })
+      .from(smsCampaigns)
+      .leftJoin(smsTemplates, eq(smsCampaigns.templateId, smsTemplates.id))
+      .leftJoin(employees, eq(smsCampaigns.createdBy, employees.id))
+      .orderBy(desc(smsCampaigns.createdAt));
+
+    return results.map(row => ({
+      ...row.campaign,
+      template: row.template || undefined,
+      createdByEmployee: row.createdByEmployee || undefined,
+    }));
+  }
+
+  async createSmsCampaign(campaign: InsertSmsCampaign): Promise<SmsCampaign> {
+    const [result] = await db.insert(smsCampaigns).values(campaign).returning();
+    return result;
+  }
+
+  async updateSmsCampaign(id: string, campaign: Partial<InsertSmsCampaign>): Promise<SmsCampaign | undefined> {
+    const [result] = await db
+      .update(smsCampaigns)
+      .set({ ...campaign, updatedAt: new Date() })
+      .where(eq(smsCampaigns.id, id))
+      .returning();
+    return result;
+  }
+
+  async updateSmsCampaignStats(id: string, successfulSends: number, failedSends: number): Promise<SmsCampaign | undefined> {
+    const [result] = await db
+      .update(smsCampaigns)
+      .set({ 
+        successfulSends, 
+        failedSends, 
+        status: 'completed',
+        updatedAt: new Date() 
+      })
+      .where(eq(smsCampaigns.id, id))
+      .returning();
+    return result;
+  }
+
+  // Messages
+  async getSmsMessages(campaignId?: string): Promise<SmsMessageWithDetails[]> {
+    const conditions = campaignId ? [eq(smsMessages.campaignId, campaignId)] : [];
+
+    const results = await db
+      .select({
+        message: smsMessages,
+        campaign: smsCampaigns,
+        member: members,
+      })
+      .from(smsMessages)
+      .leftJoin(smsCampaigns, eq(smsMessages.campaignId, smsCampaigns.id))
+      .leftJoin(members, eq(smsMessages.memberId, members.id))
+      .where(conditions.length > 0 ? and(...conditions) : undefined)
+      .orderBy(desc(smsMessages.createdAt));
+
+    return results.map(row => ({
+      ...row.message,
+      campaign: row.campaign || undefined,
+      member: row.member || undefined,
+    }));
+  }
+
+  async createSmsMessage(message: InsertSmsMessage): Promise<SmsMessage> {
+    const [result] = await db.insert(smsMessages).values(message).returning();
+    return result;
+  }
+
+  async updateSmsMessageStatus(id: string, status: string, errorMessage?: string): Promise<SmsMessage | undefined> {
+    const updateData: any = { 
+      status,
+      ...(status === 'sent' && { sentAt: new Date() }),
+      ...(status === 'delivered' && { deliveredAt: new Date() }),
+      ...(errorMessage && { errorMessage }),
+    };
+
+    const [result] = await db
+      .update(smsMessages)
+      .set(updateData)
+      .where(eq(smsMessages.id, id))
+      .returning();
+    return result;
+  }
+
+  // Settings
+  async getSmsSettings(): Promise<SmsSettings | undefined> {
+    const [settings] = await db.select().from(smsSettings).limit(1);
+    return settings;
+  }
+
+  async updateSmsSettings(settings: InsertSmsSettings): Promise<SmsSettings> {
+    const existing = await this.getSmsSettings();
+    
+    if (existing) {
+      const [result] = await db
+        .update(smsSettings)
+        .set({ ...settings, updatedAt: new Date() })
+        .where(eq(smsSettings.id, existing.id))
+        .returning();
+      return result;
+    } else {
+      const [result] = await db.insert(smsSettings).values(settings).returning();
+      return result;
+    }
+  }
+
+  async initializeSmsSettings(): Promise<SmsSettings> {
+    const existing = await this.getSmsSettings();
+    if (existing) return existing;
+
+    const defaultSettings = {
+      autoPaymentReminders: true,
+      reminderDaysBefore: 3,
+      welcomeMessageEnabled: true,
+      birthdayMessageEnabled: true,
+      marketingMessagesEnabled: true,
+      maxMessagesPerDay: 100,
+      businessName: "FitGym Pro",
+      updatedBy: null,
+    };
+
+    return await this.updateSmsSettings(defaultSettings);
+  }
+
+  // Marketing automation
+  async getMembersWithOverduePayments(daysBefore: number = 3): Promise<Member[]> {
+    const overdueDate = new Date();
+    overdueDate.setDate(overdueDate.getDate() + daysBefore);
+
+    return await db
+      .select()
+      .from(members)
+      .where(
+        and(
+          eq(members.status, 'active'),
+          lte(members.membershipEndDate, overdueDate)
+        )
+      );
+  }
+
+  async getMembersForTargetType(targetType: string, memberIds?: string[]): Promise<Member[]> {
+    let conditions = [];
+
+    switch (targetType) {
+      case 'all_members':
+        // No additional conditions
+        break;
+      case 'active_members':
+        conditions.push(eq(members.status, 'active'));
+        break;
+      case 'specific_members':
+        if (memberIds && memberIds.length > 0) {
+          conditions.push(sql`${members.id} = ANY(${memberIds})`);
+        }
+        break;
+      case 'overdue_payments':
+        conditions.push(
+          and(
+            eq(members.status, 'active'),
+            lte(members.membershipEndDate, new Date())
+          )
+        );
+        break;
+    }
+
+    return await db
+      .select()
+      .from(members)
+      .where(conditions.length > 0 ? and(...conditions) : undefined);
   }
 }
 

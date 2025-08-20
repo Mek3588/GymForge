@@ -15,7 +15,8 @@ import {
   Settings,
   LogOut,
   DollarSign,
-  Bell
+  Bell,
+  MessageCircle
 } from "lucide-react";
 
 const navigation = [
@@ -24,6 +25,7 @@ const navigation = [
   { name: "Memberships", href: "/memberships", icon: CreditCard },
   { name: "Check-in/Out", href: "/checkin", icon: LogIn },
   { name: "Payments", href: "/payments", icon: DollarSign },
+  { name: "SMS Marketing", href: "/sms-marketing", icon: MessageCircle },
   { name: "Notifications", href: "/notifications", icon: Bell },
   { name: "Reports", href: "/reports", icon: BarChart3 },
   { name: "Settings", href: "/settings", icon: Settings },

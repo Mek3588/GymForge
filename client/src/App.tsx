@@ -11,6 +11,7 @@ import Members from "@/pages/members";
 import Memberships from "@/pages/memberships";
 import Checkin from "@/pages/checkin";
 import Payments from "@/pages/payments";
+import SmsMarketing from "@/pages/sms-marketing";
 import Notifications from "@/pages/notifications";
 import Reports from "@/pages/reports-new";
 import Settings from "@/pages/settings";
@@ -48,6 +49,7 @@ function Router() {
           <Route path="/memberships" component={Memberships} />
           <Route path="/checkin" component={Checkin} />
           <Route path="/payments" component={Payments} />
+          <Route path="/sms-marketing" component={SmsMarketing} />
           <Route path="/notifications" component={Notifications} />
           <Route path="/reports" component={Reports} />
           <Route path="/settings" component={Settings} />

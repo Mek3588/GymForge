@@ -203,6 +203,62 @@ export const paymentRelations = relations(payments, ({ one }) => ({
   }),
 }));
 
+// SMS Marketing system
+export const smsTemplates = pgTable("sms_templates", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: varchar("name", { length: 100 }).notNull(),
+  content: text("content").notNull(),
+  type: varchar("type", { length: 50 }).notNull(), // payment_reminder, marketing, welcome, birthday, etc.
+  variables: text("variables").array(), // available placeholders: firstName, amount, dueDate, etc.
+  isActive: boolean("is_active").default(true).notNull(),
+  createdBy: varchar("created_by").references(() => employees.id),
+  createdAt: timestamp("created_at").default(sql`now()`).notNull(),
+  updatedAt: timestamp("updated_at").default(sql`now()`).notNull(),
+});
+
+export const smsCampaigns = pgTable("sms_campaigns", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: varchar("name", { length: 150 }).notNull(),
+  description: text("description"),
+  templateId: varchar("template_id").references(() => smsTemplates.id),
+  targetType: varchar("target_type", { length: 50 }).notNull(), // all_members, active_members, specific_members, overdue_payments
+  targetMemberIds: text("target_member_ids").array(), // specific member IDs if targetType is specific_members
+  scheduledAt: timestamp("scheduled_at"),
+  status: varchar("status", { length: 20 }).notNull().default("draft"), // draft, scheduled, sending, completed, failed
+  totalRecipients: integer("total_recipients").default(0),
+  successfulSends: integer("successful_sends").default(0),
+  failedSends: integer("failed_sends").default(0),
+  createdBy: varchar("created_by").references(() => employees.id),
+  createdAt: timestamp("created_at").default(sql`now()`).notNull(),
+  updatedAt: timestamp("updated_at").default(sql`now()`).notNull(),
+});
+
+export const smsMessages = pgTable("sms_messages", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  campaignId: varchar("campaign_id").references(() => smsCampaigns.id),
+  memberId: varchar("member_id").references(() => members.id),
+  phoneNumber: varchar("phone_number", { length: 20 }).notNull(),
+  content: text("content").notNull(),
+  status: varchar("status", { length: 20 }).notNull().default("pending"), // pending, sent, delivered, failed
+  errorMessage: text("error_message"),
+  sentAt: timestamp("sent_at"),
+  deliveredAt: timestamp("delivered_at"),
+  createdAt: timestamp("created_at").default(sql`now()`).notNull(),
+});
+
+export const smsSettings = pgTable("sms_settings", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  autoPaymentReminders: boolean("auto_payment_reminders").default(true),
+  reminderDaysBefore: integer("reminder_days_before").default(3),
+  welcomeMessageEnabled: boolean("welcome_message_enabled").default(true),
+  birthdayMessageEnabled: boolean("birthday_message_enabled").default(true),
+  marketingMessagesEnabled: boolean("marketing_messages_enabled").default(true),
+  maxMessagesPerDay: integer("max_messages_per_day").default(100),
+  businessName: varchar("business_name", { length: 100 }).default("FitGym Pro"),
+  updatedBy: varchar("updated_by").references(() => employees.id),
+  updatedAt: timestamp("updated_at").default(sql`now()`).notNull(),
+});
+
 // Notification relations  
 export const notificationRelations = relations(notifications, ({ one }) => ({
   createdByEmployee: one(employees, {
@@ -220,4 +276,90 @@ export type PaymentWithDetails = Payment & {
 
 export type NotificationWithEmployee = Notification & {
   createdByEmployee?: Employee;
+};
+
+// SMS Marketing schema types
+export const insertSmsTemplateSchema = createInsertSchema(smsTemplates).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertSmsCampaignSchema = createInsertSchema(smsCampaigns).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+  totalRecipients: true,
+  successfulSends: true,
+  failedSends: true,
+});
+
+export const insertSmsMessageSchema = createInsertSchema(smsMessages).omit({
+  id: true,
+  createdAt: true,
+  sentAt: true,
+  deliveredAt: true,
+});
+
+export const insertSmsSettingsSchema = createInsertSchema(smsSettings).omit({
+  id: true,
+  updatedAt: true,
+});
+
+export type InsertSmsTemplate = z.infer<typeof insertSmsTemplateSchema>;
+export type SmsTemplate = typeof smsTemplates.$inferSelect;
+
+export type InsertSmsCampaign = z.infer<typeof insertSmsCampaignSchema>;
+export type SmsCampaign = typeof smsCampaigns.$inferSelect;
+
+export type InsertSmsMessage = z.infer<typeof insertSmsMessageSchema>;
+export type SmsMessage = typeof smsMessages.$inferSelect;
+
+export type InsertSmsSettings = z.infer<typeof insertSmsSettingsSchema>;
+export type SmsSettings = typeof smsSettings.$inferSelect;
+
+// SMS relations
+export const smsTemplateRelations = relations(smsTemplates, ({ one, many }) => ({
+  createdByEmployee: one(employees, {
+    fields: [smsTemplates.createdBy],
+    references: [employees.id],
+  }),
+  campaigns: many(smsCampaigns),
+}));
+
+export const smsCampaignRelations = relations(smsCampaigns, ({ one, many }) => ({
+  template: one(smsTemplates, {
+    fields: [smsCampaigns.templateId],
+    references: [smsTemplates.id],
+  }),
+  createdByEmployee: one(employees, {
+    fields: [smsCampaigns.createdBy],
+    references: [employees.id],
+  }),
+  messages: many(smsMessages),
+}));
+
+export const smsMessageRelations = relations(smsMessages, ({ one }) => ({
+  campaign: one(smsCampaigns, {
+    fields: [smsMessages.campaignId],
+    references: [smsCampaigns.id],
+  }),
+  member: one(members, {
+    fields: [smsMessages.memberId],
+    references: [members.id],
+  }),
+}));
+
+// Enhanced SMS types for API responses
+export type SmsCampaignWithDetails = SmsCampaign & {
+  template?: SmsTemplate;
+  createdByEmployee?: Employee;
+  _count?: {
+    messages: number;
+  };
+};
+
+export type SmsMessageWithDetails = SmsMessage & {
+  campaign?: SmsCampaign;
+  member?: Member;
 };
