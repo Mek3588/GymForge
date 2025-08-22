@@ -38,7 +38,7 @@ import {
   smsMessages,
   smsSettings
 } from "@shared/schema";
-import { db } from "./db";
+import { db, supabase } from "./db";
 import { eq, and, isNull, isNotNull, gte, lte, or, ilike, desc, sql } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 
@@ -115,148 +115,36 @@ export interface IStorage {
   deleteExpiredNotifications(): Promise<boolean>;
 
   // SMS Marketing operations
-  // Templates
   getSmsTemplates(): Promise<SmsTemplate[]>;
   createSmsTemplate(template: InsertSmsTemplate): Promise<SmsTemplate>;
   updateSmsTemplate(id: string, template: Partial<InsertSmsTemplate>): Promise<SmsTemplate | undefined>;
   deleteSmsTemplate(id: string): Promise<boolean>;
   
-  // Campaigns
   getSmsCampaigns(): Promise<SmsCampaignWithDetails[]>;
   createSmsCampaign(campaign: InsertSmsCampaign): Promise<SmsCampaign>;
   updateSmsCampaign(id: string, campaign: Partial<InsertSmsCampaign>): Promise<SmsCampaign | undefined>;
   updateSmsCampaignStats(id: string, successfulSends: number, failedSends: number): Promise<SmsCampaign | undefined>;
   
-  // Messages
   getSmsMessages(campaignId?: string): Promise<SmsMessageWithDetails[]>;
   createSmsMessage(message: InsertSmsMessage): Promise<SmsMessage>;
   updateSmsMessageStatus(id: string, status: string, errorMessage?: string): Promise<SmsMessage | undefined>;
   
-  // Settings
   getSmsSettings(): Promise<SmsSettings | undefined>;
   updateSmsSettings(settings: InsertSmsSettings): Promise<SmsSettings>;
   initializeSmsSettings(): Promise<SmsSettings>;
   
-  // Marketing automation
   getMembersWithOverduePayments(daysBefore?: number): Promise<Member[]>;
   getMembersForTargetType(targetType: string, memberIds?: string[]): Promise<Member[]>;
 }
 
-export class DatabaseStorage implements IStorage {
+export class SupabaseStorage implements IStorage {
   async initializeSampleData() {
-    // Initialize SMS settings first
-    await this.initializeSmsSettings();
     // Check if data already exists
     const existingPlans = await db.select().from(membershipPlans).limit(1);
     if (existingPlans.length > 0) return;
 
-    // Create sample membership plans
-    const samplePlans: InsertMembershipPlan[] = [
-      {
-        name: "Basic Monthly",
-        description: "Perfect for beginners",
-        price: "49.00",
-        duration: 30,
-        features: ["Access to gym equipment", "Locker room access", "1 guest pass per month"],
-        isActive: true,
-      },
-      {
-        name: "Premium Monthly",
-        description: "Enhanced experience",
-        price: "79.00",
-        duration: 30,
-        features: ["All Basic features", "Group fitness classes", "Nutrition consultation", "3 guest passes per month"],
-        isActive: true,
-      },
-      {
-        name: "VIP Annual",
-        description: "Ultimate experience",
-        price: "999.00",
-        duration: 365,
-        features: ["All Premium features", "Personal training sessions", "Priority booking", "Unlimited guest passes"],
-        isActive: true,
-      }
-    ];
-
-    await db.insert(membershipPlans).values(samplePlans);
-
-    // Create sample members
-    const plans = await db.select().from(membershipPlans);
-    const basicPlan = plans.find(p => p.name === "Basic Monthly");
-    const premiumPlan = plans.find(p => p.name === "Premium Monthly");
-
-    if (basicPlan && premiumPlan) {
-      const sampleMembers: InsertMember[] = [
-        {
-          firstName: "John",
-          lastName: "Doe",
-          email: "john.doe@email.com",
-          phone: "+1-555-0101",
-          membershipPlanId: basicPlan.id,
-          membershipStartDate: new Date(),
-          membershipEndDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
-          status: "active",
-          emergencyContact: "Jane Doe",
-          emergencyPhone: "+1-555-0102"
-        },
-        {
-          firstName: "Alice",
-          lastName: "Smith",
-          email: "alice.smith@email.com",
-          phone: "+1-555-0201",
-          membershipPlanId: premiumPlan.id,
-          membershipStartDate: new Date(),
-          membershipEndDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
-          status: "active",
-          emergencyContact: "Bob Smith",
-          emergencyPhone: "+1-555-0202"
-        },
-        {
-          firstName: "Mike",
-          lastName: "Johnson",
-          email: "mike.johnson@email.com",
-          phone: "+1-555-0301",
-          membershipPlanId: basicPlan.id,
-          membershipStartDate: new Date(Date.now() - 25 * 24 * 60 * 60 * 1000),
-          membershipEndDate: new Date(Date.now() + 5 * 24 * 60 * 60 * 1000),
-          status: "active",
-          emergencyContact: "Sarah Johnson",
-          emergencyPhone: "+1-555-0302"
-        }
-      ];
-
-      await db.insert(members).values(sampleMembers);
-    }
-
-    // Create default admin user if none exists
-    const existingEmployees = await db.select().from(employees).limit(1);
-    if (existingEmployees.length === 0) {
-      const adminPasswordHash = await bcrypt.hash("admin123", 10);
-      const receptionPasswordHash = await bcrypt.hash("reception123", 10);
-
-      const sampleEmployees = [
-        {
-          username: "admin",
-          email: "admin@fitgym.com",
-          passwordHash: adminPasswordHash,
-          firstName: "System",
-          lastName: "Administrator",
-          role: "admin",
-          isActive: true,
-        },
-        {
-          username: "reception",
-          email: "reception@fitgym.com", 
-          passwordHash: receptionPasswordHash,
-          firstName: "Front",
-          lastName: "Desk",
-          role: "reception",
-          isActive: true,
-        }
-      ];
-
-      await db.insert(employees).values(sampleEmployees);
-    }
+    // Sample data will be inserted via migration files
+    console.log("Sample data initialization handled by migrations");
   }
 
   // Member operations
@@ -273,7 +161,11 @@ export class DatabaseStorage implements IStorage {
   async createMember(insertMember: InsertMember): Promise<Member> {
     const [member] = await db
       .insert(members)
-      .values(insertMember)
+      .values({
+        ...insertMember,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      })
       .returning();
     return member;
   }
@@ -281,7 +173,10 @@ export class DatabaseStorage implements IStorage {
   async updateMember(id: string, updates: Partial<InsertMember>): Promise<Member | undefined> {
     const [member] = await db
       .update(members)
-      .set(updates)
+      .set({
+        ...updates,
+        updatedAt: new Date(),
+      })
       .where(eq(members.id, id))
       .returning();
     return member || undefined;
@@ -307,6 +202,8 @@ export class DatabaseStorage implements IStorage {
         joinDate: members.joinDate,
         emergencyContact: members.emergencyContact,
         emergencyPhone: members.emergencyPhone,
+        createdAt: members.createdAt,
+        updatedAt: members.updatedAt,
         membershipPlan: membershipPlans,
       })
       .from(members)
@@ -326,6 +223,8 @@ export class DatabaseStorage implements IStorage {
       joinDate: row.joinDate,
       emergencyContact: row.emergencyContact,
       emergencyPhone: row.emergencyPhone,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
       membershipPlan: row.membershipPlan || undefined,
     }));
   }
@@ -345,6 +244,8 @@ export class DatabaseStorage implements IStorage {
         joinDate: members.joinDate,
         emergencyContact: members.emergencyContact,
         emergencyPhone: members.emergencyPhone,
+        createdAt: members.createdAt,
+        updatedAt: members.updatedAt,
         membershipPlan: membershipPlans,
       })
       .from(members)
@@ -370,6 +271,8 @@ export class DatabaseStorage implements IStorage {
       joinDate: row.joinDate,
       emergencyContact: row.emergencyContact,
       emergencyPhone: row.emergencyPhone,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
       membershipPlan: row.membershipPlan || undefined,
     }));
   }
@@ -389,6 +292,8 @@ export class DatabaseStorage implements IStorage {
         joinDate: members.joinDate,
         emergencyContact: members.emergencyContact,
         emergencyPhone: members.emergencyPhone,
+        createdAt: members.createdAt,
+        updatedAt: members.updatedAt,
         membershipPlan: membershipPlans,
       })
       .from(members)
@@ -408,6 +313,8 @@ export class DatabaseStorage implements IStorage {
       joinDate: row.joinDate,
       emergencyContact: row.emergencyContact,
       emergencyPhone: row.emergencyPhone,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
       membershipPlan: row.membershipPlan || undefined,
     }));
   }
@@ -421,7 +328,11 @@ export class DatabaseStorage implements IStorage {
   async createMembershipPlan(insertPlan: InsertMembershipPlan): Promise<MembershipPlan> {
     const [plan] = await db
       .insert(membershipPlans)
-      .values(insertPlan)
+      .values({
+        ...insertPlan,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      })
       .returning();
     return plan;
   }
@@ -429,7 +340,10 @@ export class DatabaseStorage implements IStorage {
   async updateMembershipPlan(id: string, updates: Partial<InsertMembershipPlan>): Promise<MembershipPlan | undefined> {
     const [plan] = await db
       .update(membershipPlans)
-      .set(updates)
+      .set({
+        ...updates,
+        updatedAt: new Date(),
+      })
       .where(eq(membershipPlans.id, id))
       .returning();
     return plan || undefined;
@@ -453,7 +367,10 @@ export class DatabaseStorage implements IStorage {
   async createCheckin(insertCheckin: InsertCheckin): Promise<Checkin> {
     const [checkin] = await db
       .insert(checkins)
-      .values(insertCheckin)
+      .values({
+        ...insertCheckin,
+        createdAt: new Date(),
+      })
       .returning();
     return checkin;
   }
@@ -487,6 +404,7 @@ export class DatabaseStorage implements IStorage {
         memberId: checkins.memberId,
         checkInTime: checkins.checkInTime,
         checkOutTime: checkins.checkOutTime,
+        createdAt: checkins.createdAt,
         member: members,
       })
       .from(checkins)
@@ -499,6 +417,7 @@ export class DatabaseStorage implements IStorage {
       memberId: row.memberId,
       checkInTime: row.checkInTime,
       checkOutTime: row.checkOutTime,
+      createdAt: row.createdAt,
       member: row.member,
     }));
   }
@@ -515,6 +434,7 @@ export class DatabaseStorage implements IStorage {
         memberId: checkins.memberId,
         checkInTime: checkins.checkInTime,
         checkOutTime: checkins.checkOutTime,
+        createdAt: checkins.createdAt,
         member: members,
       })
       .from(checkins)
@@ -532,6 +452,7 @@ export class DatabaseStorage implements IStorage {
       memberId: row.memberId,
       checkInTime: row.checkInTime,
       checkOutTime: row.checkOutTime,
+      createdAt: row.createdAt,
       member: row.member,
     }));
   }
@@ -627,6 +548,7 @@ export class DatabaseStorage implements IStorage {
         employeeId,
         token,
         expiresAt,
+        createdAt: new Date(),
       })
       .returning();
 
@@ -670,6 +592,8 @@ export class DatabaseStorage implements IStorage {
       .values({
         ...insertEmployee,
         passwordHash,
+        createdAt: new Date(),
+        updatedAt: new Date(),
       })
       .returning();
 
@@ -844,7 +768,10 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createPayment(payment: InsertPayment): Promise<Payment> {
-    const [result] = await db.insert(payments).values(payment).returning();
+    const [result] = await db.insert(payments).values({
+      ...payment,
+      createdAt: new Date(),
+    }).returning();
     
     // Create notification for payment
     await this.createNotification({
@@ -967,7 +894,10 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createNotification(notification: InsertNotification): Promise<Notification> {
-    const [result] = await db.insert(notifications).values(notification).returning();
+    const [result] = await db.insert(notifications).values({
+      ...notification,
+      createdAt: new Date(),
+    }).returning();
     return result;
   }
 
@@ -1042,20 +972,26 @@ export class DatabaseStorage implements IStorage {
   }
 
   // SMS Marketing operations
-  // Templates
   async getSmsTemplates(): Promise<SmsTemplate[]> {
     return await db.select().from(smsTemplates).orderBy(desc(smsTemplates.createdAt));
   }
 
   async createSmsTemplate(template: InsertSmsTemplate): Promise<SmsTemplate> {
-    const [result] = await db.insert(smsTemplates).values(template).returning();
+    const [result] = await db.insert(smsTemplates).values({
+      ...template,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    }).returning();
     return result;
   }
 
   async updateSmsTemplate(id: string, template: Partial<InsertSmsTemplate>): Promise<SmsTemplate | undefined> {
     const [result] = await db
       .update(smsTemplates)
-      .set({ ...template, updatedAt: new Date() })
+      .set({ 
+        ...template, 
+        updatedAt: new Date() 
+      })
       .where(eq(smsTemplates.id, id))
       .returning();
     return result;
@@ -1066,7 +1002,6 @@ export class DatabaseStorage implements IStorage {
     return result.rowCount > 0;
   }
 
-  // Campaigns
   async getSmsCampaigns(): Promise<SmsCampaignWithDetails[]> {
     const results = await db
       .select({
@@ -1087,14 +1022,21 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createSmsCampaign(campaign: InsertSmsCampaign): Promise<SmsCampaign> {
-    const [result] = await db.insert(smsCampaigns).values(campaign).returning();
+    const [result] = await db.insert(smsCampaigns).values({
+      ...campaign,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    }).returning();
     return result;
   }
 
   async updateSmsCampaign(id: string, campaign: Partial<InsertSmsCampaign>): Promise<SmsCampaign | undefined> {
     const [result] = await db
       .update(smsCampaigns)
-      .set({ ...campaign, updatedAt: new Date() })
+      .set({ 
+        ...campaign, 
+        updatedAt: new Date() 
+      })
       .where(eq(smsCampaigns.id, id))
       .returning();
     return result;
@@ -1114,7 +1056,6 @@ export class DatabaseStorage implements IStorage {
     return result;
   }
 
-  // Messages
   async getSmsMessages(campaignId?: string): Promise<SmsMessageWithDetails[]> {
     const conditions = campaignId ? [eq(smsMessages.campaignId, campaignId)] : [];
 
@@ -1138,7 +1079,10 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createSmsMessage(message: InsertSmsMessage): Promise<SmsMessage> {
-    const [result] = await db.insert(smsMessages).values(message).returning();
+    const [result] = await db.insert(smsMessages).values({
+      ...message,
+      createdAt: new Date(),
+    }).returning();
     return result;
   }
 
@@ -1158,7 +1102,6 @@ export class DatabaseStorage implements IStorage {
     return result;
   }
 
-  // Settings
   async getSmsSettings(): Promise<SmsSettings | undefined> {
     const [settings] = await db.select().from(smsSettings).limit(1);
     return settings;
@@ -1170,12 +1113,18 @@ export class DatabaseStorage implements IStorage {
     if (existing) {
       const [result] = await db
         .update(smsSettings)
-        .set({ ...settings, updatedAt: new Date() })
+        .set({ 
+          ...settings, 
+          updatedAt: new Date() 
+        })
         .where(eq(smsSettings.id, existing.id))
         .returning();
       return result;
     } else {
-      const [result] = await db.insert(smsSettings).values(settings).returning();
+      const [result] = await db.insert(smsSettings).values({
+        ...settings,
+        updatedAt: new Date(),
+      }).returning();
       return result;
     }
   }
@@ -1198,7 +1147,6 @@ export class DatabaseStorage implements IStorage {
     return await this.updateSmsSettings(defaultSettings);
   }
 
-  // Marketing automation
   async getMembersWithOverduePayments(daysBefore: number = 3): Promise<Member[]> {
     const overdueDate = new Date();
     overdueDate.setDate(overdueDate.getDate() + daysBefore);
@@ -1246,4 +1194,4 @@ export class DatabaseStorage implements IStorage {
   }
 }
 
-export const storage = new DatabaseStorage();
+export const storage = new SupabaseStorage();
